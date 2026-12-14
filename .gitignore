@@ -1,0 +1,43 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets and local env
+.env
+.env.*
+*.pem
+*credentials*
+kubeconfig
+*.kubeconfig
+
+# Terraform local state and crash files
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Training outputs and large artifacts
+mlruns/
+mlartifacts/
+*.db
+*.pkl
+*.joblib
+*.h5
+*.onnx
+pipeline/compiled/
+artifacts/
+
+# Editor and OS
+.DS_Store
+.idea/
+.vscode/
