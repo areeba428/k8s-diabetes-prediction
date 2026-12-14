@@ -2,17 +2,18 @@
 
 Resume from this file. Requirements and working rules are in `CLAUDE.md`.
 
-Do not touch `~/fraud-detection`, the `fraud-detection` Minikube profile, or the default `minikube` profile. Keep them stopped. Jenkins is stopped and disabled at boot until phase 7.
+Do not touch `~/fraud-detection` or the `fraud-detection` Minikube profile. Keep it stopped. The default `minikube` profile no longer exists (found missing on 2026-12-14, after the user's disk cleanup). Jenkins is stopped and disabled at boot until phase 7.
 
 ## Current phase
 
-Phase 2 is done. Next is phase 3: run MLflow 2.22.1 in the `mlflow` namespace on the `mlflow-artifacts` PVC.
+Phase 3 is done. Next is phase 4: the Kubeflow pipeline (preprocess, train, evaluate, register) logging to MLflow.
 
 ## Done
 
 - Phase 0, commit `6cbc057`: folder layout, `.gitignore`, and `data/diabetes.csv` (999 rows, target `diabetes`, about 8.1% positive).
 - Phase 1, commit `c8952b0`: Terraform created the `diabetes` profile, the namespaces, and the artifact volume.
-- Phase 2: Kubeflow Pipelines 2.18.3 is installed and healthy.
+- Phase 2, commit `b0b4f1b`: Kubeflow Pipelines 2.18.3 is installed and healthy.
+- Phase 3: MLflow 2.22.1 tracking server and registry, managed by Terraform.
 
 ### Phase 1, verified after apply
 
@@ -34,7 +35,20 @@ Phase 2 is done. Next is phase 3: run MLflow 2.22.1 in the `mlflow` namespace on
 - Volumes: `kubeflow/mysql-pv-claim` 20Gi `csi-hostpath-sc`, `kubeflow/seaweedfs-pvc` 20Gi `standard`. Both Bound.
 - Memory with the cluster and Kubeflow running: about 3.4 GiB used of 9.7 GiB.
 
-Install commands used:
+### Phase 3, verified 2026-12-14
+
+- Terraform resources `kubernetes_deployment_v1.mlflow` and `kubernetes_service_v1.mlflow` in `main.tf`; image pinned by `var.mlflow_image` = `ghcr.io/mlflow/mlflow:v2.22.1`.
+- Server: `mlflow server --backend-store-uri sqlite:////mlflow/mlflow.db --artifacts-destination /mlflow/artifacts --serve-artifacts --workers 2`, on the `mlflow-artifacts` PVC. Clients upload and download artifacts over HTTP (`mlflow-artifacts:/...`), so no other pod mounts the volume.
+- One replica, `Recreate` strategy (ReadWriteOnce volume, single SQLite writer). Runs on `diabetes-m02`, where the volume lives.
+- Resources: requests 250m CPU / 512Mi, limits 1 CPU / 1Gi. Startup, readiness and liveness probes on `/health`, 5 s timeout.
+- In-cluster URI (Terraform output `mlflow_tracking_uri`): `http://mlflow.mlflow.svc.cluster.local:5000`. Reached from a pod in `kubeflow`: `/health` returns `OK`.
+- `localhost:5001`: `/health` OK, `/version` 2.22.1, UI HTTP 200. Experiments: only `Default`. Registry: empty.
+- The database survived a pod restart (`Default` experiment kept its creation time).
+- `terraform plan` reports no differences.
+
+Recovery note: WSL died at 17:17 while `terraform apply` was waiting for the MLflow rollout. The Deployment existed in the cluster but its state entry had no instance. Fixed with `terraform import kubernetes_deployment_v1.mlflow mlflow/mlflow`; nothing was recreated. After a crash, run `terraform plan` and look for "will be created" on resources that already exist.
+
+Phase 2 install commands:
 
 ```bash
 export PIPELINE_VERSION=2.18.3
@@ -58,6 +72,8 @@ Fixes applied:
 - Jenkins stopped and disabled at boot (`sudo systemctl stop jenkins && sudo systemctl disable jenkins`). Re-enable it in phase 7.
 - Cursor is closed while the cluster runs.
 
+WSL died once more at 17:17, with no Windows memory or disk event logged. The user reported C: had dropped to about 1 GB free and cleaned caches and unused Docker images. The WSL disk file `ext4.vhdx` on C: is about 58 GB while about 39 GB is used inside; it does not shrink on its own. The user chose not to work on disk space for now.
+
 ## Machine
 
 - WSL: 10 GB cap (9.7 GiB visible), 4 GiB swap, 6 CPUs.
@@ -73,7 +89,7 @@ Fixes applied:
 | Minikube | 1.39.0 | Installed. Its stable Kubernetes is v1.37.0. |
 | Kubernetes | v1.37.0 | Running. kubectl client is 1.37.2. |
 | Kubeflow Pipelines and kfp | 2.18.3 | Installed. Argo Workflows controller v4.1.7 is Running on Kubernetes 1.37. |
-| MLflow | 2.22.1 | Not installed yet. Docs for 2.22.1 still have Staging and Production stages and the `champion` alias. |
+| MLflow | 2.22.1 | Running in `mlflow`. Docs for 2.22.1 still have Staging and Production stages and the `champion` alias. |
 | ingress-nginx | v1.15.1 | Not installed yet. End-to-end tests cover Kubernetes 1.31–1.35 only. Install it in phase 6 and prove it routes. |
 
 ## How to open services from Windows
@@ -81,13 +97,12 @@ Fixes applied:
 WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 
 - Kubeflow Pipelines UI: `kubectl --context diabetes -n kubeflow port-forward svc/ml-pipeline-ui 8085:80`, then `http://localhost:8085`
-- MLflow, after phase 3: `http://localhost:5001`
+- MLflow: `kubectl --context diabetes -n mlflow port-forward svc/mlflow 5001:5000`, then `http://localhost:5001`
 - App, after phase 6: `http://localhost:8088`
 - Jenkins, after phase 7: `http://localhost:8080`
 
 ## Remaining phases
 
-3. MLflow 2.22.1 tracking server and registry in `mlflow`, on the existing PVC.
 4. Kubeflow pipeline: preprocess, train, evaluate, register. Report real recall, precision, F1, PR-AUC.
 5. Registry: Staging to Production, plus the `champion` alias.
 6. Serving Deployment: 3 replicas, probes, resource limits, managed by Terraform. NGINX load balancing with proof that different pods answer.
@@ -99,5 +114,5 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 
 1. Read this file. Check `free -h`; it should show about 9.7 GiB total.
 2. If the profile is stopped, run `minikube start -p diabetes` only. Do not start the other profiles.
-3. Confirm `kubectl --context diabetes get nodes` shows both nodes Ready and every pod in `kubeflow` is Running.
-4. Start phase 3.
+3. Confirm `kubectl --context diabetes get nodes` shows both nodes Ready, every pod in `kubeflow` is Running, and `mlflow` is 1/1. Right after a start, the CSI driver takes about a minute to register; pods with volumes wait in ContainerCreating until then.
+4. Start phase 4.

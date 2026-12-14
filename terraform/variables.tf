@@ -44,3 +44,9 @@ variable "artifact_pvc_size" {
   type        = string
   default     = "5Gi"
 }
+
+variable "mlflow_image" {
+  description = "Official MLflow server image, pinned to the required 2.22.1 release."
+  type        = string
+  default     = "ghcr.io/mlflow/mlflow:v2.22.1"
+}
