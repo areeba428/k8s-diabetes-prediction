@@ -1,0 +1,46 @@
+variable "minikube_profile" {
+  description = "Minikube profile for this project. Other profiles are left alone."
+  type        = string
+  default     = "diabetes"
+
+  validation {
+    condition     = var.minikube_profile == "diabetes"
+    error_message = "This stack only manages the diabetes profile."
+  }
+}
+
+variable "kubernetes_version" {
+  description = "Kubernetes version Minikube 1.39.0 installs. v1.37.0 is that release's stable version."
+  type        = string
+  default     = "v1.37.0"
+}
+
+variable "node_count" {
+  description = "Control-plane node plus workers. Two nodes are required so pod placement can be shown."
+  type        = number
+  default     = 2
+}
+
+variable "cpus_per_node" {
+  description = "vCPUs for each node. Two nodes use 4 of the 6 host CPUs and leave room for Jenkins."
+  type        = string
+  default     = "2"
+}
+
+variable "memory_per_node" {
+  description = "RAM for each node. Minikube applies this per node, so two nodes use about 8 GiB of the 11 GiB WSL VM."
+  type        = string
+  default     = "4096mb"
+}
+
+variable "disk_size" {
+  description = "Disk for each Minikube node."
+  type        = string
+  default     = "20g"
+}
+
+variable "artifact_pvc_size" {
+  description = "Size of the volume that will hold the MLflow backend and model artifacts."
+  type        = string
+  default     = "5Gi"
+}
