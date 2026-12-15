@@ -1,0 +1,5 @@
+# The pipeline steps run in ghcr.io/mlflow/mlflow:v2.22.1, which already has:
+#   mlflow==2.22.1 scikit-learn==1.7.0 pandas==2.2.3 numpy==2.2.6 cloudpickle==3.1.1
+# KFP installs only its own package in each step pod, with --no-deps, from the
+# in-cluster package cache. scripts/build_wheelhouse.sh downloads it.
+kfp==2.18.3

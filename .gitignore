@@ -43,3 +43,6 @@ artifacts/
 .DS_Store
 .idea/
 .vscode/
+
+# Python wheels for the in-cluster package cache (downloaded by scripts/build_wheelhouse.sh)
+wheelhouse/

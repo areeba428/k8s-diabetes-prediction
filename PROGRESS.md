@@ -6,14 +6,15 @@ Do not touch `~/fraud-detection` or the `fraud-detection` Minikube profile. Keep
 
 ## Current phase
 
-Phase 3 is done. Next is phase 4: the Kubeflow pipeline (preprocess, train, evaluate, register) logging to MLflow.
+Phase 4 is done. Next is phase 5: move `diabetes-classifier` version 1 from Staging to Production and set the `champion` alias.
 
 ## Done
 
 - Phase 0, commit `6cbc057`: folder layout, `.gitignore`, and `data/diabetes.csv` (999 rows, target `diabetes`, about 8.1% positive).
 - Phase 1, commit `c8952b0`: Terraform created the `diabetes` profile, the namespaces, and the artifact volume.
 - Phase 2, commit `b0b4f1b`: Kubeflow Pipelines 2.18.3 is installed and healthy.
-- Phase 3: MLflow 2.22.1 tracking server and registry, managed by Terraform.
+- Phase 3, commit `5b89f21`: MLflow 2.22.1 tracking server and registry, managed by Terraform.
+- Phase 4: Kubeflow pipeline trained, evaluated and registered `diabetes-classifier` version 1 (Staging).
 
 ### Phase 1, verified after apply
 
@@ -48,7 +49,51 @@ Phase 3 is done. Next is phase 4: the Kubeflow pipeline (preprocess, train, eval
 
 Recovery note: WSL died at 17:17 while `terraform apply` was waiting for the MLflow rollout. The Deployment existed in the cluster but its state entry had no instance. Fixed with `terraform import kubernetes_deployment_v1.mlflow mlflow/mlflow`; nothing was recreated. After a crash, run `terraform plan` and look for "will be created" on resources that already exist.
 
-Phase 2 install commands:
+### Phase 4, verified 2026-12-15
+
+Pipeline `diabetes-training` (`pipeline/diabetes_pipeline.py`), KFP run `e0899382-f506-40eb-91e1-fe87e343f7e6`: SUCCEEDED. MLflow experiment `diabetes-prediction`, run `ccb97a261104428e9aa86a79b531fdd3`.
+
+| Step | What it does | Result |
+|---|---|---|
+| preprocess | Downloads `data/diabetes.csv` as committed in `6cbc057`, checks SHA-256 and schema, stratified 75/25 split (seed 42) | 999 rows, 0 duplicates. Train 749 (61 positive), test 250 (20 positive) |
+| train | 3 candidates, 5x3 repeated stratified CV on the training set only, picked by mean PR-AUC. Threshold: highest out-of-fold F1 with out-of-fold recall >= 0.80 | CV PR-AUC: logistic regression 0.810, gradient boosting 0.798, random forest 0.788. Selected logistic regression (balanced class weights), threshold 0.6119 |
+| evaluate | Loads the logged MLflow model and scores the held-out test set once | See below |
+| register | Quality gate fixed before the first run: PR-AUC >= 0.50 and recall >= 0.70 and PR-AUC > prevalence | Passed. `diabetes-classifier` version 1, stage Staging, tagged with test metrics and the KFP run id |
+
+Test set (250 rows, 20 positive, no-skill PR-AUC = 0.08):
+
+| PR-AUC | Recall | Precision | F1 | ROC-AUC | TP | FP | FN | TN |
+|---|---|---|---|---|---|---|---|---|
+| 0.8397 | 0.8500 | 0.5152 | 0.6415 | 0.9761 | 17 | 16 | 3 | 214 |
+
+Reading: the model finds 17 of 20 diabetic patients. About half of its positive flags are false alarms; the threshold favours recall because a missed diagnosis costs more. With 20 positives in the test set, one patient moves recall by 0.05.
+
+The logged model is a pyfunc that takes the 8 raw features (numeric ones as doubles) and returns `probability` and `prediction` at the tuned threshold. Its requirements: `mlflow==2.22.1 scikit-learn==1.7.0 pandas==2.2.3 numpy==2.2.6 cloudpickle==3.1.1`.
+
+How the steps run:
+
+- Base image `ghcr.io/mlflow/mlflow:v2.22.1`, which already holds every package the steps use, pinned to node `diabetes-m02` (which has the image) with `kfp-kubernetes`.
+- KFP installs only `kfp==2.18.3 --no-deps` in each pod, from the in-cluster package cache (`package-cache` namespace, Terraform) with `PIP_NO_INDEX=1`. Nothing comes from PyPI at run time.
+- Caching is off, so every run trains for real.
+
+To run it again:
+
+```bash
+kubectl --context diabetes -n kubeflow port-forward svc/ml-pipeline-ui 8085:80 &
+kubectl --context diabetes -n mlflow port-forward svc/mlflow 5001:5000 &
+.venv/bin/python pipeline/run_pipeline.py
+```
+
+Local tests: `.venv/bin/python -m pytest tests` (6 tests: dataset hash, split, end-to-end train/evaluate/register with a local MLflow store, gate refusal, compile). Local tools are in `requirements-dev.txt`.
+
+Problems met in phase 4, so they are not repeated:
+
+- Runs 1 and 2 failed in the driver (`flag provided but not defined: -type`). Phase 2 had installed the `env/dev` overlay, which sets `V2_DRIVER_IMAGE` and `V2_LAUNCHER_IMAGE` to `:master`. Fixed by applying `env/platform-agnostic` at 2.18.3; a server-side diff showed only those two values change. Run 2 still failed because the old API server pod took it during the restart.
+- Runs 3 and 4 failed while pip downloaded packages from PyPI (read timeout, broken pipe; about 0.5 MB/s, later about 4 KB/s). That is why the steps now use the MLflow image and the package cache. KFP's `set_retry` did not retry the failed step on this install.
+- Unregistered MLflow runs from runs 3 and 4 (`e6f35bbb...` and one more) remain in the experiment; they were trained but failed before registration.
+- Leftovers from the `env/dev` install that the pipeline does not use: `proxy-agent` (scaled to 0) and `controller-manager`. Remove only with the user's approval.
+
+Phase 2 install commands (note: `env/dev` was a mistake, see phase 4; use `env/platform-agnostic`):
 
 ```bash
 export PIPELINE_VERSION=2.18.3
@@ -88,7 +133,7 @@ WSL died once more at 17:17, with no Windows memory or disk event logged. The us
 | Terraform | 1.17.2 | Installed. Kubernetes provider pinned to 3.6.0. |
 | Minikube | 1.39.0 | Installed. Its stable Kubernetes is v1.37.0. |
 | Kubernetes | v1.37.0 | Running. kubectl client is 1.37.2. |
-| Kubeflow Pipelines and kfp | 2.18.3 | Installed. Argo Workflows controller v4.1.7 is Running on Kubernetes 1.37. |
+| Kubeflow Pipelines and kfp | 2.18.3 | Installed (`env/platform-agnostic`; driver and launcher 2.18.3). Argo Workflows v4.1.7 runs on Kubernetes 1.37. kfp-kubernetes 2.18.3 locally. |
 | MLflow | 2.22.1 | Running in `mlflow`. Docs for 2.22.1 still have Staging and Production stages and the `champion` alias. |
 | ingress-nginx | v1.15.1 | Not installed yet. End-to-end tests cover Kubernetes 1.31–1.35 only. Install it in phase 6 and prove it routes. |
 
@@ -103,7 +148,6 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 
 ## Remaining phases
 
-4. Kubeflow pipeline: preprocess, train, evaluate, register. Report real recall, precision, F1, PR-AUC.
 5. Registry: Staging to Production, plus the `champion` alias.
 6. Serving Deployment: 3 replicas, probes, resource limits, managed by Terraform. NGINX load balancing with proof that different pods answer.
 7. Jenkins pipeline: test, build, deploy.
@@ -115,4 +159,4 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 1. Read this file. Check `free -h`; it should show about 9.7 GiB total.
 2. If the profile is stopped, run `minikube start -p diabetes` only. Do not start the other profiles.
 3. Confirm `kubectl --context diabetes get nodes` shows both nodes Ready, every pod in `kubeflow` is Running, and `mlflow` is 1/1. Right after a start, the CSI driver takes about a minute to register; pods with volumes wait in ContainerCreating until then.
-4. Start phase 4.
+4. Start phase 5.

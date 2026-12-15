@@ -50,3 +50,15 @@ variable "mlflow_image" {
   type        = string
   default     = "ghcr.io/mlflow/mlflow:v2.22.1"
 }
+
+variable "package_cache_image" {
+  description = "Image that serves the pipeline's Python wheels. Same base image as the pipeline steps, so the nodes already hold it."
+  type        = string
+  default     = "python:3.10-slim"
+}
+
+variable "package_cache_size" {
+  description = "Volume for the pipeline's Python wheels (about 100-200 MB today)."
+  type        = string
+  default     = "1Gi"
+}

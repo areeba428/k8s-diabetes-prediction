@@ -1,0 +1,8 @@
+# Local tools: compile and submit the pipeline, run tests. Pipeline pods use pipeline/requirements.txt.
+kfp==2.18.3
+kfp-kubernetes==2.18.3
+mlflow-skinny==2.22.1
+scikit-learn==1.6.1
+pandas==2.2.3
+numpy==2.2.6
+pytest

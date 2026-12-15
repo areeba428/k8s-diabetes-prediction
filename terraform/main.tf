@@ -1,5 +1,6 @@
 # Phase 1 creates the cluster, the namespaces, and the artifact volume.
 # Phase 3 adds the MLflow tracking server and registry.
+# Phase 4 adds the in-cluster Python package cache for the pipeline steps.
 # The model Deployment is added here only after a real image exists.
 
 resource "terraform_data" "minikube_cluster" {
@@ -270,6 +271,168 @@ resource "kubernetes_service_v1" "mlflow" {
   }
 }
 
+# In-cluster Python package cache. Every pipeline step installs its pinned
+# packages at start-up; from PyPI that took minutes per step and broke runs
+# when a download dropped. scripts/build_wheelhouse.sh downloads the wheels
+# once and scripts/sync_wheelhouse.sh copies them onto this volume. Pipeline
+# pods then install with --no-index from this server only.
+resource "kubernetes_namespace_v1" "package_cache" {
+  metadata {
+    name = "package-cache"
+    labels = {
+      "app.kubernetes.io/part-of"          = "k8s-diabetes-prediction"
+      "pod-security.kubernetes.io/enforce" = "baseline"
+    }
+  }
+
+  depends_on = [terraform_data.minikube_cluster]
+}
+
+resource "kubernetes_persistent_volume_claim_v1" "wheelhouse" {
+  metadata {
+    name      = "wheelhouse"
+    namespace = kubernetes_namespace_v1.package_cache.metadata[0].name
+    labels = {
+      "app.kubernetes.io/part-of" = "k8s-diabetes-prediction"
+      "app.kubernetes.io/name"    = "package-cache"
+    }
+  }
+
+  spec {
+    access_modes       = ["ReadWriteOnce"]
+    storage_class_name = "csi-hostpath-sc"
+    resources {
+      requests = {
+        storage = var.package_cache_size
+      }
+    }
+  }
+
+  wait_until_bound = true
+
+  lifecycle {
+    ignore_changes = [metadata[0].annotations]
+  }
+}
+
+resource "kubernetes_deployment_v1" "package_cache" {
+  metadata {
+    name      = "package-cache"
+    namespace = kubernetes_namespace_v1.package_cache.metadata[0].name
+    labels = {
+      "app.kubernetes.io/part-of" = "k8s-diabetes-prediction"
+      "app.kubernetes.io/name"    = "package-cache"
+    }
+  }
+
+  spec {
+    replicas = 1
+
+    strategy {
+      type = "Recreate"
+    }
+
+    selector {
+      match_labels = {
+        "app.kubernetes.io/name" = "package-cache"
+      }
+    }
+
+    template {
+      metadata {
+        labels = {
+          "app.kubernetes.io/part-of" = "k8s-diabetes-prediction"
+          "app.kubernetes.io/name"    = "package-cache"
+        }
+      }
+
+      spec {
+        container {
+          name              = "server"
+          image             = var.package_cache_image
+          image_pull_policy = "IfNotPresent"
+          # A plain directory listing is a valid pip --find-links page.
+          command = ["python", "-m", "http.server", "8000", "--directory", "/wheels"]
+
+          port {
+            name           = "http"
+            container_port = 8000
+          }
+
+          resources {
+            requests = {
+              cpu    = "50m"
+              memory = "64Mi"
+            }
+            limits = {
+              cpu    = "500m"
+              memory = "256Mi"
+            }
+          }
+
+          readiness_probe {
+            http_get {
+              path = "/"
+              port = "http"
+            }
+            period_seconds  = 10
+            timeout_seconds = 5
+          }
+
+          liveness_probe {
+            http_get {
+              path = "/"
+              port = "http"
+            }
+            period_seconds  = 30
+            timeout_seconds = 5
+          }
+
+          volume_mount {
+            name       = "wheels"
+            mount_path = "/wheels"
+          }
+        }
+
+        volume {
+          name = "wheels"
+          persistent_volume_claim {
+            claim_name = kubernetes_persistent_volume_claim_v1.wheelhouse.metadata[0].name
+          }
+        }
+      }
+    }
+  }
+
+  timeouts {
+    create = "6m"
+    update = "6m"
+  }
+}
+
+resource "kubernetes_service_v1" "package_cache" {
+  metadata {
+    name      = "package-cache"
+    namespace = kubernetes_namespace_v1.package_cache.metadata[0].name
+    labels = {
+      "app.kubernetes.io/part-of" = "k8s-diabetes-prediction"
+      "app.kubernetes.io/name"    = "package-cache"
+    }
+  }
+
+  spec {
+    type = "ClusterIP"
+    selector = {
+      "app.kubernetes.io/name" = "package-cache"
+    }
+    port {
+      name        = "http"
+      port        = 8000
+      target_port = "http"
+    }
+  }
+}
+
 output "minikube_profile" {
   description = "Profile this stack started."
   value       = var.minikube_profile
@@ -292,4 +455,9 @@ output "artifact_pvc" {
 output "mlflow_tracking_uri" {
   description = "In-cluster MLflow address for pipeline steps and serving pods."
   value       = "http://${kubernetes_service_v1.mlflow.metadata[0].name}.${kubernetes_service_v1.mlflow.metadata[0].namespace}.svc.cluster.local:5000"
+}
+
+output "package_cache_url" {
+  description = "pip --find-links URL for pipeline steps."
+  value       = "http://${kubernetes_service_v1.package_cache.metadata[0].name}.${kubernetes_service_v1.package_cache.metadata[0].namespace}.svc.cluster.local:8000/"
 }
