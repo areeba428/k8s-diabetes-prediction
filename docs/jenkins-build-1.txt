@@ -1,0 +1,195 @@
+# Jenkins job k8s-diabetes-prediction, build 1 (RETRAIN=false), console output
+
+Started by user Areeba Amjad
+Obtained Jenkinsfile from git https://github.com/areeba428/k8s-diabetes-prediction.git
+[Pipeline] Start of Pipeline
+[Pipeline] node
+Running on Jenkins in /var/lib/jenkins/workspace/k8s-diabetes-prediction
+[Pipeline] {
+[Pipeline] stage
+[Pipeline] { (Declarative: Checkout SCM)
+[Pipeline] checkout
+Selected Git installation does not exist. Using Default
+The recommended git tool is: NONE
+No credentials specified
+Cloning the remote Git repository
+Cloning repository https://github.com/areeba428/k8s-diabetes-prediction.git
+ > git init /var/lib/jenkins/workspace/k8s-diabetes-prediction # timeout=10
+Fetching upstream changes from https://github.com/areeba428/k8s-diabetes-prediction.git
+ > git --version # timeout=10
+ > git --version # 'git version 2.43.0'
+ > git fetch --tags --force --progress -- https://github.com/areeba428/k8s-diabetes-prediction.git +refs/heads/*:refs/remotes/origin/* # timeout=10
+ > git config remote.origin.url https://github.com/areeba428/k8s-diabetes-prediction.git # timeout=10
+ > git config --add remote.origin.fetch +refs/heads/*:refs/remotes/origin/* # timeout=10
+Avoid second fetch
+ > git rev-parse refs/remotes/origin/main^{commit} # timeout=10
+Checking out Revision e542dea2a68169b8425f599be5ceb6e5c98b3ea5 (refs/remotes/origin/main)
+ > git config core.sparsecheckout # timeout=10
+ > git checkout -f e542dea2a68169b8425f599be5ceb6e5c98b3ea5 # timeout=10
+Commit message: "Add the Jenkins pipeline: test, build and deploy."
+First time build. Skipping changelog.
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] withEnv
+[Pipeline] {
+[Pipeline] withEnv
+[Pipeline] {
+[Pipeline] timeout
+Timeout set to expire in 1 hr 30 min
+[Pipeline] {
+[Pipeline] stage
+[Pipeline] { (Preflight)
+[Pipeline] sh
++ scripts/ci.sh preflight
+NAME           STATUS   ROLES           AGE   VERSION
+diabetes       Ready    control-plane   24h   v1.37.0
+diabetes-m02   Ready    <none>          24h   v1.37.0
+kubeflow: cache-deployer-deployment 1/1
+kubeflow: cache-server 1/1
+kubeflow: controller-manager 1/1
+kubeflow: metadata-envoy-deployment 1/1
+kubeflow: metadata-grpc-deployment 1/1
+kubeflow: metadata-writer 1/1
+kubeflow: ml-pipeline 1/1
+kubeflow: ml-pipeline-persistenceagent 1/1
+kubeflow: ml-pipeline-scheduledworkflow 1/1
+kubeflow: ml-pipeline-ui 1/1
+kubeflow: ml-pipeline-viewer-crd 1/1
+kubeflow: ml-pipeline-visualizationserver 1/1
+kubeflow: mysql 1/1
+kubeflow: proxy-agent 0/0
+kubeflow: seaweedfs 1/1
+kubeflow: workflow-controller 1/1
+mlflow: mlflow 1/1
+serving: diabetes-model 3/3
+serving: nginx-lb 1/1
+package-cache: package-cache 1/1
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Setup)
+[Pipeline] sh
++ scripts/ci.sh setup
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Test)
+[Pipeline] sh
++ scripts/ci.sh test
+......                                                                   [100%]
+=============================== warnings summary ===============================
+tests/test_pipeline.py::test_train_evaluate_register_end_to_end
+  /var/lib/jenkins/workspace/k8s-diabetes-prediction/.venv/lib/python3.12/site-packages/mlflow/pyfunc/utils/data_validation.py:186: UserWarning: [33mAdd type hints to the `predict` method to enable data validation and automatic signature inference during model logging. Check https://mlflow.org/docs/latest/model/python_model.html#type-hint-usage-in-pythonmodel for more details.[0m
+    color_warning(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+6 passed, 1 warning in 66.97s (0:01:06)
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Build)
+[Pipeline] sh
++ scripts/ci.sh build
+Compiled to /var/lib/jenkins/workspace/k8s-diabetes-prediction/pipeline/compiled/diabetes_pipeline.yaml
+Success! The configuration is valid.
+
+terraform_data.minikube_cluster: Refreshing state... [id=5eb85c14-3f52-7766-0b60-773ee23fe6f8]
+kubernetes_namespace_v1.package_cache: Refreshing state... [id=package-cache]
+kubernetes_namespace_v1.kubeflow: Refreshing state... [id=kubeflow]
+kubernetes_namespace_v1.mlflow: Refreshing state... [id=mlflow]
+kubernetes_namespace_v1.serving: Refreshing state... [id=serving]
+kubernetes_service_v1.model_pods: Refreshing state... [id=serving/diabetes-model-pods]
+kubernetes_persistent_volume_claim_v1.wheelhouse: Refreshing state... [id=package-cache/wheelhouse]
+kubernetes_service_v1.package_cache: Refreshing state... [id=package-cache/package-cache]
+kubernetes_service_v1.nginx: Refreshing state... [id=serving/nginx-lb]
+kubernetes_persistent_volume_claim_v1.mlflow_artifacts: Refreshing state... [id=mlflow/mlflow-artifacts]
+kubernetes_service_v1.mlflow: Refreshing state... [id=mlflow/mlflow]
+kubernetes_config_map_v1.nginx: Refreshing state... [id=serving/nginx-lb]
+kubernetes_deployment_v1.mlflow: Refreshing state... [id=mlflow/mlflow]
+kubernetes_deployment_v1.model: Refreshing state... [id=serving/diabetes-model]
+kubernetes_deployment_v1.package_cache: Refreshing state... [id=package-cache/package-cache]
+kubernetes_deployment_v1.nginx: Refreshing state... [id=serving/nginx-lb]
+
+No changes. Your infrastructure matches the configuration.
+
+Terraform has compared your real infrastructure against your configuration
+and found no differences, so no changes are needed.
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Deploy)
+[Pipeline] sh
++ scripts/ci.sh deploy
+
+Apply complete! Resources: 0 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+artifact_pvc = "mlflow/mlflow-artifacts"
+minikube_profile = "diabetes"
+mlflow_tracking_uri = "http://mlflow.mlflow.svc.cluster.local:5000"
+namespaces = [
+  "kubeflow",
+  "mlflow",
+  "serving",
+]
+package_cache_url = "http://package-cache.package-cache.svc.cluster.local:8000/"
+prediction_endpoint = "http://nginx-lb.serving.svc.cluster.local/invocations"
+deployment "diabetes-model" successfully rolled out
+deployment "nginx-lb" successfully rolled out
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Retrain)
+Stage "Retrain" skipped due to when conditional
+[Pipeline] getContext
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Smoke test)
+[Pipeline] sh
++ scripts/ci.sh smoke
+Model pods:
+  diabetes-model-6dbc977d8b-4w79h          10.244.1.30     diabetes-m02   ready=true
+  diabetes-model-6dbc977d8b-2hjtp          10.244.1.29     diabetes-m02   ready=true
+  diabetes-model-6dbc977d8b-tnplp          10.244.1.28     diabetes-m02   ready=true
+
+request  1 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request  2 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request  3 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request  4 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request  5 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request  6 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request  7 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request  8 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request  9 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request 10 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request 11 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request 12 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+
+Prediction (non-diabetic row, diabetic row): {"predictions": [{"probability": 0.7314393497629518, "prediction": 1}, {"probability": 0.763079864931854, "prediction": 1}]}
+
+Requests answered per pod:
+  diabetes-model-6dbc977d8b-4w79h          diabetes-m02     4
+  diabetes-model-6dbc977d8b-2hjtp          diabetes-m02     4
+  diabetes-model-6dbc977d8b-tnplp          diabetes-m02     4
+Distinct pods answering: 3 of 3
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Declarative: Post Actions)
+[Pipeline] archiveArtifacts
+Archiving artifacts
+Recording fingerprints
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] }
+[Pipeline] // timeout
+[Pipeline] }
+[Pipeline] // withEnv
+[Pipeline] }
+[Pipeline] // withEnv
+[Pipeline] }
+[Pipeline] // node
+[Pipeline] End of Pipeline
+Finished: SUCCESS
