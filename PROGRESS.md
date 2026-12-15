@@ -6,7 +6,7 @@ Do not touch `~/fraud-detection` or the `fraud-detection` Minikube profile. Keep
 
 ## Current phase
 
-Phase 8 is done. Every requirement in `CLAUDE.md` is built. Next is the wrap-up: README, screenshots, the screen recording, and the user's browser check of the frontend.
+Phase 8 is done. Every requirement in `CLAUDE.md` is built. Phase 9 has started: `README.md` is written. Still to do (by the user): the browser check of the frontend, screenshots in `docs/screenshots/`, and the screen recording.
 
 Jenkins is running again (the user ran `sudo systemctl enable --now jenkins` for phase 7); it starts at boot and uses about 1 GB.
 
@@ -208,11 +208,11 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 
 ## Remaining phases
 
-9. README, screenshots, screen recording, push to GitHub.
+9. ~~README~~ (done: `README.md`, every number checked against the run, the proof file and the cluster). Screenshots, screen recording.
 
 ## Next session
 
 1. Read this file. Check `free -h`; it should show about 9.7 GiB total.
 2. If the profile is stopped, run `minikube start -p diabetes` only. Do not start the other profiles.
 3. Confirm `kubectl --context diabetes get nodes` shows both nodes Ready, every pod in `kubeflow` is Running, and `mlflow` is 1/1. Right after a start, the CSI driver takes about a minute to register; pods with volumes wait in ContainerCreating until then.
-4. Start the wrap-up: README, screenshots, recording.
+4. Finish the wrap-up: screenshots, recording.
