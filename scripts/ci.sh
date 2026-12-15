@@ -66,11 +66,12 @@ case "${1:?stage}" in
     tf fmt -check -recursive
     tf init -input=false -no-color -backend-config="path=$TF_STATE" >/dev/null
     tf validate -no-color
-    tf plan -input=false -no-color -out=tfplan | tee reports/terraform-plan.txt
+    # The state is shared with people working in the terminal: wait for its lock.
+    tf plan -input=false -no-color -lock-timeout=10m -out=tfplan | tee reports/terraform-plan.txt
     ;;
 
   deploy)
-    tf apply -input=false -no-color tfplan
+    tf apply -input=false -no-color -lock-timeout=10m tfplan
     $K -n serving rollout status deploy/diabetes-model --timeout=600s
     $K -n serving rollout status deploy/nginx-lb --timeout=300s
     ;;
