@@ -6,7 +6,7 @@ Do not touch `~/fraud-detection` or the `fraud-detection` Minikube profile. Keep
 
 ## Current phase
 
-Phase 7 is done. Next is phase 8: a simple HTML frontend for predictions, served through the NGINX load balancer.
+Phase 8 is done. Every requirement in `CLAUDE.md` is built. Next is the wrap-up: README, screenshots, the screen recording, and the user's browser check of the frontend.
 
 Jenkins is running again (the user ran `sudo systemctl enable --now jenkins` for phase 7); it starts at boot and uses about 1 GB.
 
@@ -20,6 +20,7 @@ Jenkins is running again (the user ran `sudo systemctl enable --now jenkins` for
 - Phase 5, commit `1c19a3d`: version 1 promoted to Production with the `champion` alias.
 - Phase 6, commit `e07e371`: 3 model replicas behind NGINX, managed by Terraform; proof that all 3 pods answer.
 - Phase 7, commits `e542dea` and `a03c3af`: Jenkins job `k8s-diabetes-prediction` tests, builds and deploys; build 1 SUCCESS.
+- Phase 8, commits `0cff42e` and `59cfd96`: HTML frontend served by NGINX; Jenkins build 3 SUCCESS.
 
 ### Phase 1, verified after apply
 
@@ -53,6 +54,16 @@ Jenkins is running again (the user ran `sudo systemctl enable --now jenkins` for
 - `terraform plan` reports no differences.
 
 Recovery note: WSL died at 17:17 while `terraform apply` was waiting for the MLflow rollout. The Deployment existed in the cluster but its state entry had no instance. Fixed with `terraform import kubernetes_deployment_v1.mlflow mlflow/mlflow`; nothing was recreated. After a crash, run `terraform plan` and look for "will be created" on resources that already exist.
+
+### Phase 8, verified 2026-12-15
+
+- `frontend/index.html`: one page, no external libraries or CDNs. A form for the 8 features (dropdowns for gender, hypertension, heart disease and the 6 smoking categories from the data; number fields with ranges), a button that fills a real diabetic row from the dataset, and a result panel with the decision, the probability, and the model pod that answered (`X-Served-By`). Version-specific numbers (threshold 61.2%, test metrics) are labelled as model version 1. It says it is not a medical device.
+- Terraform: `kubernetes_config_map_v1.frontend` holds the page (`file("../frontend/index.html")`), mounted into NGINX at `/usr/share/nginx/html`. NGINX serves it at `/` (any unknown path falls back to it) and proxies only `/invocations`, `/ping`, `/health` and `/version` to the model pods. NGINX restarts when the page or its config changes (sha annotations). Applied: 1 added, 2 changed; model pods untouched.
+- Checks through `localhost:8088`: `GET /` returns 200 text/html, byte-identical to `frontend/index.html`. `/version` returns 2.22.1 from a model pod. Diabetic row (`Female,44,...,6.5,200`) 0.7631, prediction 1; non-diabetic row (`Male,28,...,5.7,158`) 0.1189, prediction 0. Load balancing still 3 of 3 pods.
+- New test `test_frontend_sends_the_model_features` keeps the form fields, the request columns and the smoking categories in step with the model (7 tests in total). The CI smoke stage now also checks that the page is served.
+- Not verified here: the page's JavaScript was not executed (no Node.js or browser in WSL). The request it builds was tested with curl. The user should open `http://localhost:8088/` and press Predict.
+- Jenkins build 2 FAILED in Deploy with "Error acquiring the state lock": it ran while a terminal `terraform apply` held the shared state's lock. CI now uses `-lock-timeout=10m` for plan and apply (`59cfd96`).
+- Jenkins build 3 (revision `59cfd96`): SUCCESS. 7 tests passed; plan "No changes"; apply 0/0/0; smoke test serves the page and all 3 pods answer. Console output in `docs/jenkins-build-3.txt`.
 
 ### Phase 7, verified 2026-12-15
 
@@ -192,12 +203,11 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 
 - Kubeflow Pipelines UI: `kubectl --context diabetes -n kubeflow port-forward svc/ml-pipeline-ui 8085:80`, then `http://localhost:8085`
 - MLflow: `kubectl --context diabetes -n mlflow port-forward svc/mlflow 5001:5000`, then `http://localhost:5001`
-- Model API through NGINX: `kubectl --context diabetes -n serving port-forward svc/nginx-lb 8088:80`, then `http://localhost:8088/invocations`
+- Frontend and model API through NGINX: `kubectl --context diabetes -n serving port-forward svc/nginx-lb 8088:80`, then `http://localhost:8088/` (page) and `http://localhost:8088/invocations` (API)
 - Jenkins: `http://localhost:8080/job/k8s-diabetes-prediction/`
 
 ## Remaining phases
 
-8. Last: simple HTML frontend for predictions.
 9. README, screenshots, screen recording, push to GitHub.
 
 ## Next session
@@ -205,4 +215,4 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 1. Read this file. Check `free -h`; it should show about 9.7 GiB total.
 2. If the profile is stopped, run `minikube start -p diabetes` only. Do not start the other profiles.
 3. Confirm `kubectl --context diabetes get nodes` shows both nodes Ready, every pod in `kubeflow` is Running, and `mlflow` is 1/1. Right after a start, the CSI driver takes about a minute to register; pods with volumes wait in ContainerCreating until then.
-4. Start phase 8.
+4. Start the wrap-up: README, screenshots, recording.
