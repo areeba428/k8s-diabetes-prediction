@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diabetes risk prediction</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #5d6778;
+    --line: #dde1e8; --accent: #2457c5; --pos: #b3261e; --pos-bg: #fdecea;
+    --neg: #1e6b3a; --neg-bg: #e8f5ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c; --card: #1d2128; --text: #e7e9ee; --muted: #a0a8b6;
+      --line: #313743; --accent: #7aa2ff; --pos: #ff8a80; --pos-bg: #3a1f1d;
+      --neg: #7fd69b; --neg-bg: #1b3324;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: var(--bg); color: var(--text); }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .lede { color: var(--muted); margin: 0 0 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 22px; }
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; }
+  label { display: block; font-weight: 600; font-size: .92rem; margin-bottom: 4px; }
+  .hint { font-weight: 400; color: var(--muted); }
+  input, select { width: 100%; padding: 9px 10px; font: inherit; color: var(--text);
+                  background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .actions { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  button { padding: 10px 18px; font: inherit; font-weight: 600; border-radius: 6px; cursor: pointer;
+           border: 1px solid var(--accent); }
+  button.primary { background: var(--accent); color: #fff; }
+  button.secondary { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .6; cursor: wait; }
+  #result { margin-top: 20px; }
+  .verdict { border-radius: 10px; padding: 18px 20px; border: 1px solid var(--line); }
+  .verdict.pos { background: var(--pos-bg); border-color: var(--pos); }
+  .verdict.neg { background: var(--neg-bg); border-color: var(--neg); }
+  .verdict h2 { margin: 0 0 6px; font-size: 1.25rem; }
+  .verdict.pos h2 { color: var(--pos); }
+  .verdict.neg h2 { color: var(--neg); }
+  .bar { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; margin: 10px 0 6px; }
+  .bar > span { display: block; height: 100%; background: currentColor; }
+  .meta { color: var(--muted); font-size: .88rem; margin: 6px 0 0; }
+  .error { color: var(--pos); }
+  footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
+  footer table { border-collapse: collapse; margin-top: 6px; }
+  footer td { padding: 2px 14px 2px 0; }
+  @media (max-width: 600px) { form { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Diabetes risk prediction</h1>
+  <p class="lede">Enter a patient's details. The request goes through the NGINX load balancer
+     to one of three model servers running the registered <code>champion</code> model.</p>
+
+  <div class="card">
+    <form id="form" novalidate>
+      <div>
+        <label for="gender">Gender</label>
+        <select id="gender" required>
+          <option>Female</option><option>Male</option><option>Other</option>
+        </select>
+      </div>
+      <div>
+        <label for="age">Age <span class="hint">(years)</span></label>
+        <input id="age" type="number" min="0" max="120" step="1" value="54" required>
+      </div>
+      <div>
+        <label for="hypertension">Hypertension</label>
+        <select id="hypertension"><option value="0">No</option><option value="1">Yes</option></select>
+      </div>
+      <div>
+        <label for="heart_disease">Heart disease</label>
+        <select id="heart_disease"><option value="0">No</option><option value="1">Yes</option></select>
+      </div>
+      <div>
+        <label for="smoking_history">Smoking history</label>
+        <select id="smoking_history">
+          <option value="never">Never</option>
+          <option value="former">Former</option>
+          <option value="current">Current</option>
+          <option value="not current">Not current</option>
+          <option value="ever">Ever</option>
+          <option value="No Info">No information</option>
+        </select>
+      </div>
+      <div>
+        <label for="bmi">BMI <span class="hint">(kg/m²)</span></label>
+        <input id="bmi" type="number" min="10" max="70" step="0.01" value="27.32" required>
+      </div>
+      <div>
+        <label for="HbA1c_level">HbA1c <span class="hint">(%)</span></label>
+        <input id="HbA1c_level" type="number" min="3" max="15" step="0.1" value="6.6" required>
+      </div>
+      <div>
+        <label for="blood_glucose_level">Blood glucose <span class="hint">(mg/dL)</span></label>
+        <input id="blood_glucose_level" type="number" min="50" max="400" step="1" value="140" required>
+      </div>
+      <div class="actions">
+        <button type="submit" class="primary" id="submit">Predict</button>
+        <button type="button" class="secondary" id="example">Fill a diabetic example from the dataset</button>
+      </div>
+    </form>
+    <div id="result" aria-live="polite"></div>
+  </div>
+
+  <footer>
+    <div>Test-set results of model version 1 (250 patients, 20 with diabetes):</div>
+    <table>
+      <tr><td>Recall</td><td>0.85</td><td>finds 17 of 20 diabetic patients</td></tr>
+      <tr><td>Precision</td><td>0.52</td><td>about half of positive flags are false alarms</td></tr>
+      <tr><td>F1</td><td>0.64</td><td></td></tr>
+      <tr><td>PR-AUC</td><td>0.84</td><td>chance level is 0.08</td></tr>
+    </table>
+    <p>A student MLOps project, not a medical device. It does not diagnose diabetes.</p>
+  </footer>
+</main>
+
+<script>
+  const FEATURES = ["gender", "age", "hypertension", "heart_disease",
+                    "smoking_history", "bmi", "HbA1c_level", "blood_glucose_level"];
+  const NUMERIC = new Set(["age", "hypertension", "heart_disease", "bmi",
+                           "HbA1c_level", "blood_glucose_level"]);
+  const form = document.getElementById("form");
+  const result = document.getElementById("result");
+  const submit = document.getElementById("submit");
+
+  // A real diabetic row from data/diabetes.csv.
+  document.getElementById("example").addEventListener("click", () => {
+    const row = {gender: "Female", age: 44, hypertension: 0, heart_disease: 0,
+                 smoking_history: "never", bmi: 19.31, HbA1c_level: 6.5, blood_glucose_level: 200};
+    for (const f of FEATURES) document.getElementById(f).value = row[f];
+  });
+
+  function show(html) { result.innerHTML = html; }
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const row = [];
+    for (const f of FEATURES) {
+      const el = document.getElementById(f);
+      if (NUMERIC.has(f)) {
+        const v = Number(el.value);
+        if (el.value === "" || !Number.isFinite(v) ||
+            (el.min && v < Number(el.min)) || (el.max && v > Number(el.max))) {
+          el.focus();
+          show(`<p class="error">Check "${escapeHtml(el.labels[0].textContent.trim())}": enter a number between ${el.min} and ${el.max}.</p>`);
+          return;
+        }
+        row.push(v);
+      } else {
+        row.push(el.value);
+      }
+    }
+
+    submit.disabled = true;
+    show('<p class="meta">Predicting…</p>');
+    try {
+      const response = await fetch("/invocations", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({dataframe_split: {columns: FEATURES, data: [row]}}),
+      });
+      const servedBy = response.headers.get("X-Served-By") || "unknown";
+      const text = await response.text();
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${text.slice(0, 300)}`);
+      const p = JSON.parse(text).predictions[0];
+      const pct = (p.probability * 100).toFixed(1);
+      const positive = p.prediction === 1;
+      show(`
+        <div class="verdict ${positive ? "pos" : "neg"}">
+          <h2>${positive ? "Diabetes likely" : "Diabetes unlikely"}</h2>
+          <div>Model probability: <strong>${pct}%</strong></div>
+          <div class="bar" style="color: var(--${positive ? "pos" : "neg"})"><span style="width:${pct}%"></span></div>
+          <p class="meta">The model flags a patient as likely diabetic above its tuned threshold
+             (61.2% for model version 1), chosen to catch at least 80% of diabetic patients
+             in cross-validation.</p>
+          <p class="meta">Answered by model pod <code>${escapeHtml(servedBy)}</code> via NGINX.</p>
+        </div>`);
+    } catch (err) {
+      show(`<p class="error">Prediction failed: ${escapeHtml(err.message)}</p>`);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

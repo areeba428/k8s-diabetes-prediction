@@ -2,6 +2,7 @@
 # Phase 3 adds the MLflow tracking server and registry.
 # Phase 4 adds the in-cluster Python package cache for the pipeline steps.
 # Phase 6 adds the model servers (3 replicas) and the NGINX load balancer.
+# Phase 8 adds the HTML frontend, served by the same NGINX.
 
 resource "terraform_data" "minikube_cluster" {
   input = {
@@ -625,8 +626,15 @@ resource "kubernetes_config_map_v1" "nginx" {
           return 200 "ok\n";
         }
 
-        # /invocations, /ping, /version of the model servers, round-robin.
+        # The frontend (frontend/index.html) at /.
         location / {
+          root /usr/share/nginx/html;
+          try_files $uri /index.html;
+          add_header Cache-Control "no-store";
+        }
+
+        # The model servers' API, round-robin across the pods.
+        location ~ ^/(invocations|ping|health|version)$ {
           proxy_pass http://diabetes_model;
           proxy_next_upstream error timeout http_502 http_503;
           proxy_read_timeout 30s;
@@ -635,6 +643,19 @@ resource "kubernetes_config_map_v1" "nginx" {
         }
       }
     EOT
+  }
+}
+
+# The frontend page, from frontend/index.html in this repository.
+resource "kubernetes_config_map_v1" "frontend" {
+  metadata {
+    name      = "frontend"
+    namespace = kubernetes_namespace_v1.serving.metadata[0].name
+    labels    = local.nginx_labels
+  }
+
+  data = {
+    "index.html" = file("${path.module}/../frontend/index.html")
   }
 }
 
@@ -658,8 +679,9 @@ resource "kubernetes_deployment_v1" "nginx" {
       metadata {
         labels = local.nginx_labels
         annotations = {
-          # Restart NGINX when its configuration changes.
-          "diabetes-prediction/config-sha" = sha256(kubernetes_config_map_v1.nginx.data["default.conf"])
+          # Restart NGINX when its configuration or the frontend changes.
+          "diabetes-prediction/config-sha"   = sha256(kubernetes_config_map_v1.nginx.data["default.conf"])
+          "diabetes-prediction/frontend-sha" = sha256(kubernetes_config_map_v1.frontend.data["index.html"])
         }
       }
 
@@ -706,12 +728,25 @@ resource "kubernetes_deployment_v1" "nginx" {
             mount_path = "/etc/nginx/conf.d"
             read_only  = true
           }
+
+          volume_mount {
+            name       = "frontend"
+            mount_path = "/usr/share/nginx/html"
+            read_only  = true
+          }
         }
 
         volume {
           name = "config"
           config_map {
             name = kubernetes_config_map_v1.nginx.metadata[0].name
+          }
+        }
+
+        volume {
+          name = "frontend"
+          config_map {
+            name = kubernetes_config_map_v1.frontend.metadata[0].name
           }
         }
       }
@@ -766,6 +801,11 @@ output "mlflow_tracking_uri" {
 output "package_cache_url" {
   description = "pip --find-links URL for pipeline steps."
   value       = "http://${kubernetes_service_v1.package_cache.metadata[0].name}.${kubernetes_service_v1.package_cache.metadata[0].namespace}.svc.cluster.local:8000/"
+}
+
+output "frontend_url" {
+  description = "Frontend through NGINX, after: kubectl --context diabetes -n serving port-forward svc/nginx-lb 8088:80"
+  value       = "http://localhost:8088/"
 }
 
 output "prediction_endpoint" {

@@ -116,3 +116,18 @@ def test_pipeline_compiles(tmp_path):
     text = out.read_text()
     for step in ("preprocess", "train", "evaluate", "register"):
         assert f"exec-{step}" in text
+
+
+def test_frontend_sends_the_model_features():
+    """The page's form and request columns must match the model's input features."""
+    import re
+
+    html = (ROOT / "frontend" / "index.html").read_text()
+    features = ["gender", "age", "hypertension", "heart_disease",
+                "smoking_history", "bmi", "HbA1c_level", "blood_glucose_level"]
+    for name in features:
+        assert f'id="{name}"' in html, f"form has no field {name}"
+    sent = re.search(r"const FEATURES = \[(.*?)\];", html, re.S).group(1)
+    assert re.findall(r'"([^"]+)"', sent) == features
+    smoking = set(re.findall(r'<option value="([^"]+)">', html.split('id="smoking_history"')[1].split("</select>")[0]))
+    assert smoking == {"never", "former", "current", "not current", "ever", "No Info"}

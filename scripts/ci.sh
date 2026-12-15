@@ -90,6 +90,9 @@ case "${1:?stage}" in
   smoke)
     # Real predictions through NGINX; fails unless more than one pod answers.
     forward serving nginx-lb "$LB_PORT:80" /healthz
+    # The frontend page is served at / by the same NGINX.
+    curl -sf "http://localhost:$LB_PORT/" | grep -q '<title>Diabetes risk prediction</title>'
+    echo "frontend: http://localhost:$LB_PORT/ serves the prediction page"
     LB_URL="http://localhost:$LB_PORT" KUBE_CONTEXT="$CTX" \
       scripts/prove_load_balancing.sh "${SMOKE_REQUESTS:-12}" | tee reports/load-balancing.txt
     ;;
