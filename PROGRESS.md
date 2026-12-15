@@ -6,7 +6,9 @@ Do not touch `~/fraud-detection` or the `fraud-detection` Minikube profile. Keep
 
 ## Current phase
 
-Phase 6 is done. Next is phase 7: the Jenkins pipeline (test, build, deploy). Jenkins is stopped and disabled; the user starts it with `sudo systemctl enable --now jenkins`.
+Phase 7 is done. Next is phase 8: a simple HTML frontend for predictions, served through the NGINX load balancer.
+
+Jenkins is running again (the user ran `sudo systemctl enable --now jenkins` for phase 7); it starts at boot and uses about 1 GB.
 
 ## Done
 
@@ -16,7 +18,8 @@ Phase 6 is done. Next is phase 7: the Jenkins pipeline (test, build, deploy). Je
 - Phase 3, commit `5b89f21`: MLflow 2.22.1 tracking server and registry, managed by Terraform.
 - Phase 4, commit `3b26b93`: Kubeflow pipeline trained, evaluated and registered `diabetes-classifier` version 1 (Staging).
 - Phase 5, commit `1c19a3d`: version 1 promoted to Production with the `champion` alias.
-- Phase 6: 3 model replicas behind NGINX, managed by Terraform; proof that all 3 pods answer.
+- Phase 6, commit `e07e371`: 3 model replicas behind NGINX, managed by Terraform; proof that all 3 pods answer.
+- Phase 7, commits `e542dea` and `a03c3af`: Jenkins job `k8s-diabetes-prediction` tests, builds and deploys; build 1 SUCCESS.
 
 ### Phase 1, verified after apply
 
@@ -50,6 +53,18 @@ Phase 6 is done. Next is phase 7: the Jenkins pipeline (test, build, deploy). Je
 - `terraform plan` reports no differences.
 
 Recovery note: WSL died at 17:17 while `terraform apply` was waiting for the MLflow rollout. The Deployment existed in the cluster but its state entry had no instance. Fixed with `terraform import kubernetes_deployment_v1.mlflow mlflow/mlflow`; nothing was recreated. After a crash, run `terraform plan` and look for "will be created" on resources that already exist.
+
+### Phase 7, verified 2026-12-15
+
+- `Jenkinsfile` calls `scripts/ci.sh` stages, so every stage also runs by hand: Preflight (2 Ready `diabetes` nodes, deployments), Setup (`.venv` from `requirements-dev.txt`; packages come from the pip cache), Test (6 pytest tests, JUnit XML), Build (compile the Kubeflow pipeline, `terraform fmt -check`, `validate`, `plan -out tfplan`), Deploy (`terraform apply tfplan`, rollout status), Retrain (only with `RETRAIN=true`: Kubeflow run, `promote_model.py`, model server restart), Smoke test (`prove_load_balancing.sh 12` through NGINX). Reports are archived from `reports/`.
+- Polls GitHub every 5 minutes (`pollSCM('H/5 * * * *')`), so a push to `main` triggers a build. `disableConcurrentBuilds`, 90-minute timeout.
+- Port-forwards in CI use 18085, 18001 and 18088, so they never clash with a person's 8085, 5001 and 8088. They are stopped when the stage ends.
+- Terraform state moved out of the repository to `~/.local/state/k8s-diabetes-prediction/terraform.tfstate` (`backend "local" {}` in `providers.tf`; path given at init with `-backend-config`). Jenkins runs as `reeba`, so it shares this state, the kubeconfig and the pip cache. Migrated with `terraform init -migrate-state`; 16 resources, plan unchanged. The old `terraform/terraform.tfstate` is still there and is stale; do not use it.
+- `~/.terraform.d/plugin-cache` holds the Kubernetes provider 3.6.0 (`TF_PLUGIN_CACHE_DIR`), so workspaces do not download it.
+- Job `k8s-diabetes-prediction` created from `jenkins/k8s-diabetes-prediction.xml` by `jenkins/create_job.sh` (needs `JENKINS_AUTH=user:token`). The older job `Diabetes-MLOps` on this Jenkins belongs to a different project; it was not touched, and this job's name was chosen so it cannot collide with it.
+- Before Jenkins, every stage except Retrain passed in a clean copy of the repository.
+- Build 1 (`RETRAIN=false`, revision `e542dea`): SUCCESS in 224 s. Test 6 passed; plan "No changes"; apply 0/0/0; smoke test 4 / 4 / 4 across the 3 model pods. Console output saved in `docs/jenkins-build-1.txt`.
+- A `RETRAIN=true` build has not been run yet. It would register version 2 and make it the champion if it passes the gate.
 
 ### Phase 6, verified 2026-12-15
 
@@ -148,7 +163,7 @@ The machine froze or WSL died four times while Kubeflow was being installed. Cau
 Fixes applied:
 
 - `C:\Users\areeb\.wslconfig`: `memory=12GB` changed to `memory=10GB`. The original is saved as `.wslconfig.bak-12GB`.
-- Jenkins stopped and disabled at boot (`sudo systemctl stop jenkins && sudo systemctl disable jenkins`). Re-enable it in phase 7.
+- Jenkins stopped and disabled at boot (`sudo systemctl stop jenkins && sudo systemctl disable jenkins`). Re-enabled for phase 7 on 2026-12-15.
 - Cursor is closed while the cluster runs.
 
 WSL died once more at 17:17, with no Windows memory or disk event logged. The user reported C: had dropped to about 1 GB free and cleaned caches and unused Docker images. The WSL disk file `ext4.vhdx` on C: is about 58 GB while about 39 GB is used inside; it does not shrink on its own. The user chose not to work on disk space for now.
@@ -178,11 +193,10 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 - Kubeflow Pipelines UI: `kubectl --context diabetes -n kubeflow port-forward svc/ml-pipeline-ui 8085:80`, then `http://localhost:8085`
 - MLflow: `kubectl --context diabetes -n mlflow port-forward svc/mlflow 5001:5000`, then `http://localhost:5001`
 - Model API through NGINX: `kubectl --context diabetes -n serving port-forward svc/nginx-lb 8088:80`, then `http://localhost:8088/invocations`
-- Jenkins, after phase 7: `http://localhost:8080`
+- Jenkins: `http://localhost:8080/job/k8s-diabetes-prediction/`
 
 ## Remaining phases
 
-7. Jenkins pipeline: test, build, deploy.
 8. Last: simple HTML frontend for predictions.
 9. README, screenshots, screen recording, push to GitHub.
 
@@ -191,4 +205,4 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 1. Read this file. Check `free -h`; it should show about 9.7 GiB total.
 2. If the profile is stopped, run `minikube start -p diabetes` only. Do not start the other profiles.
 3. Confirm `kubectl --context diabetes get nodes` shows both nodes Ready, every pod in `kubeflow` is Running, and `mlflow` is 1/1. Right after a start, the CSI driver takes about a minute to register; pods with volumes wait in ContainerCreating until then.
-4. Start phase 7. Ask the user to start Jenkins first.
+4. Start phase 8.
