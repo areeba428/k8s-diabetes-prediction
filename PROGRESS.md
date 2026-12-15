@@ -6,7 +6,7 @@ Do not touch `~/fraud-detection` or the `fraud-detection` Minikube profile. Keep
 
 ## Current phase
 
-Phase 5 is done. Next is phase 6: serve `models:/diabetes-classifier@champion` in a Deployment with 3 replicas, probes and resource limits, behind NGINX, with proof that different pods answer.
+Phase 6 is done. Next is phase 7: the Jenkins pipeline (test, build, deploy). Jenkins is stopped and disabled; the user starts it with `sudo systemctl enable --now jenkins`.
 
 ## Done
 
@@ -15,7 +15,8 @@ Phase 5 is done. Next is phase 6: serve `models:/diabetes-classifier@champion` i
 - Phase 2, commit `b0b4f1b`: Kubeflow Pipelines 2.18.3 is installed and healthy.
 - Phase 3, commit `5b89f21`: MLflow 2.22.1 tracking server and registry, managed by Terraform.
 - Phase 4, commit `3b26b93`: Kubeflow pipeline trained, evaluated and registered `diabetes-classifier` version 1 (Staging).
-- Phase 5: version 1 promoted to Production with the `champion` alias.
+- Phase 5, commit `1c19a3d`: version 1 promoted to Production with the `champion` alias.
+- Phase 6: 3 model replicas behind NGINX, managed by Terraform; proof that all 3 pods answer.
 
 ### Phase 1, verified after apply
 
@@ -49,6 +50,31 @@ Phase 5 is done. Next is phase 6: serve `models:/diabetes-classifier@champion` i
 - `terraform plan` reports no differences.
 
 Recovery note: WSL died at 17:17 while `terraform apply` was waiting for the MLflow rollout. The Deployment existed in the cluster but its state entry had no instance. Fixed with `terraform import kubernetes_deployment_v1.mlflow mlflow/mlflow`; nothing was recreated. After a crash, run `terraform plan` and look for "will be created" on resources that already exist.
+
+### Phase 6, verified 2026-12-15
+
+Terraform (`main.tf`) in namespace `serving`:
+
+- `kubernetes_deployment_v1.model` (`diabetes-model`): 3 replicas of `mlflow models serve --model-uri models:/diabetes-classifier@champion --env-manager local --workers 1` in `ghcr.io/mlflow/mlflow:v2.22.1`, which has the exact packages the model was trained with, so nothing is installed. Startup, readiness and liveness probes on `/ping`; requests 250m CPU / 384Mi, limits 1 CPU / 1Gi. Rolling update with `max_unavailable = 0`, `progress_deadline_seconds = 3600`.
+- `kubernetes_service_v1.model_pods` (`diabetes-model-pods`): headless, so DNS returns every ready model pod.
+- `kubernetes_config_map_v1.nginx` + `kubernetes_deployment_v1.nginx` + `kubernetes_service_v1.nginx` (`nginx-lb`, `nginx:1.29-alpine`): upstream `server diabetes-model-pods...:8080 resolve` with `resolver kube-dns valid=5s`, so NGINX round-robins across the pods and picks up restarted ones. It adds `X-Served-By: <pod-ip>:8080` to each response and logs `upstream=` per request. Probes on `/healthz`, limits 500m / 128Mi.
+
+Proof (`scripts/prove_load_balancing.sh 30`, saved in `docs/load-balancing-proof.txt`): 30 POSTs to `/invocations` through NGINX, answered 10 / 10 / 10 by `diabetes-model-6dbc977d8b-4w79h`, `-2hjtp`, `-tnplp`, strictly in turn. Deployment 3/3 ready, `terraform plan` shows no differences. Prediction for the two sample rows matches the phase 5 in-cluster check exactly: 0.7314 and 0.7631, both `prediction: 1`.
+
+To call it:
+
+```bash
+kubectl --context diabetes -n serving port-forward svc/nginx-lb 8088:80 &
+curl -i -H 'Content-Type: application/json' localhost:8088/invocations -d '{"dataframe_split": {"columns": ["gender","age","hypertension","heart_disease","smoking_history","bmi","HbA1c_level","blood_glucose_level"], "data": [["Female",44,0,0,"never",19.31,6.5,200]]}}'
+```
+
+All 3 replicas run on `diabetes-m02` (Terraform variable `model_node`). Why:
+
+- Copying the MLflow image from `diabetes-m02` to the control-plane node failed: a layer blob there is truncated (21,397,504 of 21,478,422 bytes), left by the 2026-12-14 17:17 crash during the first pull. The unpacked image still runs.
+- Pulling it on the control-plane node ran at 64-300 KB/s and had not finished after 29 minutes. The first attempt also hit the default 10-minute progress deadline, which made Terraform taint the Deployment; it was untainted, not recreated.
+- The user chose to pin all 3 replicas to `diabetes-m02` instead of waiting. A `crictl pull` of the image on the control-plane node may still be running. Once `docker exec diabetes crictl images | grep mlflow` shows it, set `model_node = ""` to spread the replicas over both nodes.
+
+Memory with everything running: `diabetes` 2.3 GiB and `diabetes-m02` about 3.3 GiB of 4 GiB each.
 
 ### Phase 5, verified 2026-12-15
 
@@ -151,12 +177,11 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 
 - Kubeflow Pipelines UI: `kubectl --context diabetes -n kubeflow port-forward svc/ml-pipeline-ui 8085:80`, then `http://localhost:8085`
 - MLflow: `kubectl --context diabetes -n mlflow port-forward svc/mlflow 5001:5000`, then `http://localhost:5001`
-- App, after phase 6: `http://localhost:8088`
+- Model API through NGINX: `kubectl --context diabetes -n serving port-forward svc/nginx-lb 8088:80`, then `http://localhost:8088/invocations`
 - Jenkins, after phase 7: `http://localhost:8080`
 
 ## Remaining phases
 
-6. Serving Deployment: 3 replicas, probes, resource limits, managed by Terraform. NGINX load balancing with proof that different pods answer.
 7. Jenkins pipeline: test, build, deploy.
 8. Last: simple HTML frontend for predictions.
 9. README, screenshots, screen recording, push to GitHub.
@@ -166,4 +191,4 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 1. Read this file. Check `free -h`; it should show about 9.7 GiB total.
 2. If the profile is stopped, run `minikube start -p diabetes` only. Do not start the other profiles.
 3. Confirm `kubectl --context diabetes get nodes` shows both nodes Ready, every pod in `kubeflow` is Running, and `mlflow` is 1/1. Right after a start, the CSI driver takes about a minute to register; pods with volumes wait in ContainerCreating until then.
-4. Start phase 6.
+4. Start phase 7. Ask the user to start Jenkins first.

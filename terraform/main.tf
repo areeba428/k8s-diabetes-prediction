@@ -1,7 +1,7 @@
 # Phase 1 creates the cluster, the namespaces, and the artifact volume.
 # Phase 3 adds the MLflow tracking server and registry.
 # Phase 4 adds the in-cluster Python package cache for the pipeline steps.
-# The model Deployment is added here only after a real image exists.
+# Phase 6 adds the model servers (3 replicas) and the NGINX load balancer.
 
 resource "terraform_data" "minikube_cluster" {
   input = {
@@ -433,6 +433,312 @@ resource "kubernetes_service_v1" "package_cache" {
   }
 }
 
+# Model servers: mlflow models serve loads the champion model from the
+# registry at start-up. The MLflow 2.22.1 image already has the packages the
+# model was trained with, so --env-manager local installs nothing.
+locals {
+  model_labels = {
+    "app.kubernetes.io/part-of" = "k8s-diabetes-prediction"
+    "app.kubernetes.io/name"    = "diabetes-model"
+  }
+  nginx_labels = {
+    "app.kubernetes.io/part-of" = "k8s-diabetes-prediction"
+    "app.kubernetes.io/name"    = "nginx-lb"
+  }
+}
+
+resource "kubernetes_deployment_v1" "model" {
+  metadata {
+    name      = "diabetes-model"
+    namespace = kubernetes_namespace_v1.serving.metadata[0].name
+    labels    = local.model_labels
+    annotations = {
+      "diabetes-prediction/model-uri" = var.model_uri
+    }
+  }
+
+  spec {
+    replicas = var.model_replicas
+    # A node pulling the 270 MB image over a slow link needs more than the
+    # default 10 minutes; at that default Kubernetes marks the rollout failed.
+    progress_deadline_seconds = 3600
+
+    selector {
+      match_labels = {
+        "app.kubernetes.io/name" = "diabetes-model"
+      }
+    }
+
+    strategy {
+      type = "RollingUpdate"
+      rolling_update {
+        max_unavailable = "0"
+        max_surge       = "1"
+      }
+    }
+
+    template {
+      metadata {
+        labels = local.model_labels
+      }
+
+      spec {
+        node_selector = var.model_node == "" ? {} : {
+          "kubernetes.io/hostname" = var.model_node
+        }
+
+        # Spread the replicas over the nodes they may use.
+        topology_spread_constraint {
+          max_skew           = 1
+          topology_key       = "kubernetes.io/hostname"
+          when_unsatisfiable = "ScheduleAnyway"
+          label_selector {
+            match_labels = {
+              "app.kubernetes.io/name" = "diabetes-model"
+            }
+          }
+        }
+
+        container {
+          name              = "model"
+          image             = var.model_serving_image
+          image_pull_policy = "IfNotPresent"
+          command = [
+            "mlflow", "models", "serve",
+            "--model-uri", var.model_uri,
+            "--env-manager", "local",
+            "--host", "0.0.0.0",
+            "--port", "8080",
+            "--workers", "1",
+          ]
+
+          env {
+            name  = "MLFLOW_TRACKING_URI"
+            value = "http://${kubernetes_service_v1.mlflow.metadata[0].name}.${kubernetes_service_v1.mlflow.metadata[0].namespace}.svc.cluster.local:5000"
+          }
+
+          port {
+            name           = "http"
+            container_port = 8080
+          }
+
+          resources {
+            requests = {
+              cpu    = "250m"
+              memory = "384Mi"
+            }
+            limits = {
+              cpu    = "1"
+              memory = "1Gi"
+            }
+          }
+
+          # Start-up downloads the model from MLflow and loads it.
+          startup_probe {
+            http_get {
+              path = "/ping"
+              port = "http"
+            }
+            period_seconds    = 5
+            timeout_seconds   = 5
+            failure_threshold = 60
+          }
+
+          readiness_probe {
+            http_get {
+              path = "/ping"
+              port = "http"
+            }
+            period_seconds  = 10
+            timeout_seconds = 5
+          }
+
+          liveness_probe {
+            http_get {
+              path = "/ping"
+              port = "http"
+            }
+            period_seconds    = 20
+            timeout_seconds   = 5
+            failure_threshold = 3
+          }
+        }
+      }
+    }
+  }
+
+  # A node may still be pulling the 270 MB image over a slow link.
+  timeouts {
+    create = "60m"
+    update = "60m"
+  }
+}
+
+# Headless: DNS returns every ready model pod, so NGINX balances across pods
+# itself instead of going through one ClusterIP.
+resource "kubernetes_service_v1" "model_pods" {
+  metadata {
+    name      = "diabetes-model-pods"
+    namespace = kubernetes_namespace_v1.serving.metadata[0].name
+    labels    = local.model_labels
+  }
+
+  spec {
+    cluster_ip = "None"
+    selector = {
+      "app.kubernetes.io/name" = "diabetes-model"
+    }
+    port {
+      name        = "http"
+      port        = 8080
+      target_port = "http"
+    }
+  }
+}
+
+resource "kubernetes_config_map_v1" "nginx" {
+  metadata {
+    name      = "nginx-lb"
+    namespace = kubernetes_namespace_v1.serving.metadata[0].name
+    labels    = local.nginx_labels
+  }
+
+  data = {
+    "default.conf" = <<-EOT
+      # Re-resolve the headless Service every 5 s, so new or restarted model
+      # pods join the pool. 'resolve' needs NGINX 1.27.3+ and a shared zone.
+      resolver kube-dns.kube-system.svc.cluster.local valid=5s ipv6=off;
+
+      upstream diabetes_model {
+        zone diabetes_model 64k;
+        server ${kubernetes_service_v1.model_pods.metadata[0].name}.${kubernetes_namespace_v1.serving.metadata[0].name}.svc.cluster.local:8080 resolve;
+      }
+
+      log_format upstream '$remote_addr "$request" $status upstream=$upstream_addr time=$upstream_response_time';
+      access_log /dev/stdout upstream;
+
+      server {
+        listen 8080;
+
+        location = /healthz {
+          access_log off;
+          return 200 "ok\n";
+        }
+
+        # /invocations, /ping, /version of the model servers, round-robin.
+        location / {
+          proxy_pass http://diabetes_model;
+          proxy_next_upstream error timeout http_502 http_503;
+          proxy_read_timeout 30s;
+          # Which model pod answered: proof of load balancing.
+          add_header X-Served-By $upstream_addr always;
+        }
+      }
+    EOT
+  }
+}
+
+resource "kubernetes_deployment_v1" "nginx" {
+  metadata {
+    name      = "nginx-lb"
+    namespace = kubernetes_namespace_v1.serving.metadata[0].name
+    labels    = local.nginx_labels
+  }
+
+  spec {
+    replicas = 1
+
+    selector {
+      match_labels = {
+        "app.kubernetes.io/name" = "nginx-lb"
+      }
+    }
+
+    template {
+      metadata {
+        labels = local.nginx_labels
+        annotations = {
+          # Restart NGINX when its configuration changes.
+          "diabetes-prediction/config-sha" = sha256(kubernetes_config_map_v1.nginx.data["default.conf"])
+        }
+      }
+
+      spec {
+        container {
+          name              = "nginx"
+          image             = var.nginx_image
+          image_pull_policy = "IfNotPresent"
+
+          port {
+            name           = "http"
+            container_port = 8080
+          }
+
+          resources {
+            requests = {
+              cpu    = "50m"
+              memory = "32Mi"
+            }
+            limits = {
+              cpu    = "500m"
+              memory = "128Mi"
+            }
+          }
+
+          readiness_probe {
+            http_get {
+              path = "/healthz"
+              port = "http"
+            }
+            period_seconds = 5
+          }
+
+          liveness_probe {
+            http_get {
+              path = "/healthz"
+              port = "http"
+            }
+            period_seconds = 20
+          }
+
+          volume_mount {
+            name       = "config"
+            mount_path = "/etc/nginx/conf.d"
+            read_only  = true
+          }
+        }
+
+        volume {
+          name = "config"
+          config_map {
+            name = kubernetes_config_map_v1.nginx.metadata[0].name
+          }
+        }
+      }
+    }
+  }
+}
+
+resource "kubernetes_service_v1" "nginx" {
+  metadata {
+    name      = "nginx-lb"
+    namespace = kubernetes_namespace_v1.serving.metadata[0].name
+    labels    = local.nginx_labels
+  }
+
+  spec {
+    type = "ClusterIP"
+    selector = {
+      "app.kubernetes.io/name" = "nginx-lb"
+    }
+    port {
+      name        = "http"
+      port        = 80
+      target_port = "http"
+    }
+  }
+}
+
 output "minikube_profile" {
   description = "Profile this stack started."
   value       = var.minikube_profile
@@ -460,4 +766,9 @@ output "mlflow_tracking_uri" {
 output "package_cache_url" {
   description = "pip --find-links URL for pipeline steps."
   value       = "http://${kubernetes_service_v1.package_cache.metadata[0].name}.${kubernetes_service_v1.package_cache.metadata[0].namespace}.svc.cluster.local:8000/"
+}
+
+output "prediction_endpoint" {
+  description = "Model API through NGINX. From the host: kubectl --context diabetes -n serving port-forward svc/nginx-lb 8088:80, then POST http://localhost:8088/invocations."
+  value       = "http://${kubernetes_service_v1.nginx.metadata[0].name}.${kubernetes_service_v1.nginx.metadata[0].namespace}.svc.cluster.local/invocations"
 }

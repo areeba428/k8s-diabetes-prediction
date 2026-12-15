@@ -62,3 +62,33 @@ variable "package_cache_size" {
   type        = string
   default     = "1Gi"
 }
+
+variable "model_uri" {
+  description = "Registered model the serving pods load at start-up. The champion alias is moved by scripts/promote_model.py."
+  type        = string
+  default     = "models:/diabetes-classifier@champion"
+}
+
+variable "model_serving_image" {
+  description = "Image for the model servers. The official MLflow 2.22.1 image has the exact packages the model was trained with (scikit-learn 1.7.0, pandas 2.2.3, numpy 2.2.6, cloudpickle 3.1.1)."
+  type        = string
+  default     = "ghcr.io/mlflow/mlflow:v2.22.1"
+}
+
+variable "model_replicas" {
+  description = "Model server replicas behind NGINX."
+  type        = number
+  default     = 3
+}
+
+variable "nginx_image" {
+  description = "NGINX load balancer. 1.27.3 or newer is needed for the 'resolve' upstream parameter."
+  type        = string
+  default     = "nginx:1.29-alpine"
+}
+
+variable "model_node" {
+  description = "Node the model replicas run on. Only diabetes-m02 holds the MLflow image: its copy could not be exported (a layer blob was truncated by a crash) and pulling it on the control-plane node over this network did not finish. Set to \"\" to spread replicas over both nodes once both hold the image."
+  type        = string
+  default     = "diabetes-m02"
+}

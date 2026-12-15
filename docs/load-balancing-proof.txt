@@ -1,0 +1,46 @@
+# Load-balancing proof, 2026-12-15 05:55 UTC
+# scripts/prove_load_balancing.sh 30 through svc/nginx-lb (port-forward 8088:80)
+
+Model pods:
+  diabetes-model-6dbc977d8b-4w79h          10.244.1.30     diabetes-m02   ready=true
+  diabetes-model-6dbc977d8b-2hjtp          10.244.1.29     diabetes-m02   ready=true
+  diabetes-model-6dbc977d8b-tnplp          10.244.1.28     diabetes-m02   ready=true
+
+request  1 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request  2 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request  3 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request  4 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request  5 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request  6 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request  7 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request  8 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request  9 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request 10 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request 11 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request 12 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request 13 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request 14 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request 15 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request 16 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request 17 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request 18 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request 19 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request 20 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request 21 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request 22 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request 23 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request 24 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request 25 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request 26 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request 27 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+request 28 -> diabetes-model-6dbc977d8b-tnplp          (diabetes-m02)
+request 29 -> diabetes-model-6dbc977d8b-2hjtp          (diabetes-m02)
+request 30 -> diabetes-model-6dbc977d8b-4w79h          (diabetes-m02)
+
+Prediction (non-diabetic row, diabetic row): {"predictions": [{"probability": 0.7314393497629518, "prediction": 1}, {"probability": 0.763079864931854, "prediction": 1}]}
+
+Requests answered per pod:
+  diabetes-model-6dbc977d8b-4w79h          diabetes-m02    10
+  diabetes-model-6dbc977d8b-2hjtp          diabetes-m02    10
+  diabetes-model-6dbc977d8b-tnplp          diabetes-m02    10
+Distinct pods answering: 3 of 3
