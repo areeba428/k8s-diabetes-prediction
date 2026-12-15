@@ -46,3 +46,6 @@ artifacts/
 
 # Python wheels for the in-cluster package cache (downloaded by scripts/build_wheelhouse.sh)
 wheelhouse/
+
+# CI reports written by scripts/ci.sh (archived by Jenkins)
+reports/
