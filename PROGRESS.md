@@ -6,7 +6,7 @@ Do not touch `~/fraud-detection` or the `fraud-detection` Minikube profile. Keep
 
 ## Current phase
 
-Phase 4 is done. Next is phase 5: move `diabetes-classifier` version 1 from Staging to Production and set the `champion` alias.
+Phase 5 is done. Next is phase 6: serve `models:/diabetes-classifier@champion` in a Deployment with 3 replicas, probes and resource limits, behind NGINX, with proof that different pods answer.
 
 ## Done
 
@@ -14,7 +14,8 @@ Phase 4 is done. Next is phase 5: move `diabetes-classifier` version 1 from Stag
 - Phase 1, commit `c8952b0`: Terraform created the `diabetes` profile, the namespaces, and the artifact volume.
 - Phase 2, commit `b0b4f1b`: Kubeflow Pipelines 2.18.3 is installed and healthy.
 - Phase 3, commit `5b89f21`: MLflow 2.22.1 tracking server and registry, managed by Terraform.
-- Phase 4: Kubeflow pipeline trained, evaluated and registered `diabetes-classifier` version 1 (Staging).
+- Phase 4, commit `3b26b93`: Kubeflow pipeline trained, evaluated and registered `diabetes-classifier` version 1 (Staging).
+- Phase 5: version 1 promoted to Production with the `champion` alias.
 
 ### Phase 1, verified after apply
 
@@ -48,6 +49,13 @@ Phase 4 is done. Next is phase 5: move `diabetes-classifier` version 1 from Stag
 - `terraform plan` reports no differences.
 
 Recovery note: WSL died at 17:17 while `terraform apply` was waiting for the MLflow rollout. The Deployment existed in the cluster but its state entry had no instance. Fixed with `terraform import kubernetes_deployment_v1.mlflow mlflow/mlflow`; nothing was recreated. After a crash, run `terraform plan` and look for "will be created" on resources that already exist.
+
+### Phase 5, verified 2026-12-15
+
+- `scripts/promote_model.py` promotes the newest Staging version (or `--version N`). It refuses unless the version is in Staging and its tagged test metrics pass the gate (PR-AUC >= 0.50, recall >= 0.70). It moves the version to Production with `archive_existing_versions=True`, sets the `champion` alias, tags `promoted_at`, and reads both back.
+- Ran with `MLFLOW_TRACKING_URI=http://localhost:5001`. Output: `diabetes-classifier version 1: stage Production, alias @champion, run ccb97a261104428e9aa86a79b531fdd3`.
+- REST check: `registered-models/get` shows aliases `[{champion: 1}]` and latest version 1 in Production; `registered-models/alias?alias=champion` returns version 1, Production, same run.
+- In-cluster load check (MLflow image on `diabetes-m02`, so scikit-learn 1.7.0 matches training): `models:/diabetes-classifier@champion` loads run `ccb97a26...` and predicts. A diabetic row from the dataset (`Female,44,...,HbA1c 6.5, glucose 200`) gives probability 0.7631, prediction 1. A non-diabetic row (`Female,80,...,HbA1c 6.6, glucose 140`) gives 0.7314, prediction 1: a false alarm of the kind the 0.52 test precision describes.
 
 ### Phase 4, verified 2026-12-15
 
@@ -148,7 +156,6 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 
 ## Remaining phases
 
-5. Registry: Staging to Production, plus the `champion` alias.
 6. Serving Deployment: 3 replicas, probes, resource limits, managed by Terraform. NGINX load balancing with proof that different pods answer.
 7. Jenkins pipeline: test, build, deploy.
 8. Last: simple HTML frontend for predictions.
@@ -159,4 +166,4 @@ WSL forwards localhost. Use `http://localhost:<port>` in Chrome or Edge.
 1. Read this file. Check `free -h`; it should show about 9.7 GiB total.
 2. If the profile is stopped, run `minikube start -p diabetes` only. Do not start the other profiles.
 3. Confirm `kubectl --context diabetes get nodes` shows both nodes Ready, every pod in `kubeflow` is Running, and `mlflow` is 1/1. Right after a start, the CSI driver takes about a minute to register; pods with volumes wait in ContainerCreating until then.
-4. Start phase 5.
+4. Start phase 6.
